@@ -1,0 +1,29 @@
+html, body {
+  margin: 0;            
+  height: 100%;
+  background: #04060c;  
+  overflow: hidden;     
+}
+
+#stautes {
+  position: fixed;
+  left: 20;
+  top: 16;
+  color: #eef4ff;
+  font: 13px sans-serif;
+  opacity: 0.7;
+
+}
+
+#preview {
+  position: fixed;
+  left:16px;
+  bottom: 16px;
+  width: 200px;
+  height: 150px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+video{
+  display: none;
+}

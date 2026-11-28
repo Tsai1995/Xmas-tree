@@ -1,6 +1,6 @@
 import "./style.css";            // css import
 import * as THREE from "three";  // load Three.js from node_modules 
-import { handLandMarker, FileserResolver } from "@mediapipe/tasks-vision"
+import { HandLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 
 //Bloom
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
@@ -405,6 +405,13 @@ let rotVel = 0;               // User Rotation speed
 const AUTO_ROTATE = 0.15;     // Automatic Rotation speed
 const tmpPos = new THREE.Vector3(); 
 
+//Hand Tracker
+
+let pinching = false; //check if the user is pinching
+let lastHandSeen = 0 ;
+let prevPalm = null; //check the palm position
+const palmVel = {x : 0, y: 0}; //palm speed
+
 function grabStart(){
   let best = null, bestD = 1.4; //only grab the closest one
   for (const m of ornaments){
@@ -425,7 +432,7 @@ function grabStart(){
 function grabEnd(){
   if(!grabbed) return;
   const m = grabbed;
-  grabbed =null;
+  grabbed = null;
   const hit = treeHitPoint(m.position);
   if (hit) {
     m.userData.state = "placed";
@@ -450,6 +457,9 @@ addEventListener("pointerup", () => {
   grabEnd(); 
 });
 addEventListener("pointermove", (e) => {
+  //hand first
+  if(performance.now()- lastHandSeen < 500)
+    return;
   setCursorFromNormalized(e.clientX / innerWidth, e.clientY / innerHeight);
   if (pressed && ! grabbed) rotVel = e.movementX * 0.05; //hold withoet the item then shake the tree
 });
@@ -527,6 +537,157 @@ scene.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({
 
 
 
+//Hand Tracker
+
+const statusEl = document.getElementById ("status");
+const video = document.getElementById("video");
+const preview = document.getElementById("preview");
+const pctx = preview.getContext("2d");
+
+let landmarker = null; //Before loading the model, landmarker is null
+let lastVideoTime = -1; //Check if the last video time
+
+
+//async use before await = wait for the promise to finish, then continue
+//try/catch = if error, catch it and do something
+async function initHands() {
+  try { 
+
+    // 1. lOADING WASM engine
+    const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+    
+    // 2. Load the hand model: fetch it ourselves, then hand the bytes to MediaPipe
+    const res = await fetch("/models/hand_landmarker.task");
+    const modelBytes = new Uint8Array(await res.arrayBuffer());
+
+    landmarker = await HandLandmarker.createFromOptions(vision, {
+      baseOptions: {
+        modelAssetBuffer: modelBytes,   // ← modelAssetPath
+        delegate: "GPU",
+      },
+      runningMode: "VIDEO",
+      numHands: 1,
+    });
+
+    // 3. start the camera (Ask permission)
+    video.srcObject = await navigator.mediaDevices.getUserMedia({
+      video:{
+        width: 640,
+        height: 480
+      }
+    });
+
+    await video.play();
+    statusEl.textContent = "Hand tracking on";
+    // if fail use mouse
+    } catch(err) {
+    console.error(err);
+    landmarker = null;
+    statusEl.textContent = "Camera unavailable ·  Mouse Mode"; 
+  }
+}
+
+// Run detection once per new video frame
+
+function updateHands(now) { // 
+  //don't update if the video is not ready or the time is not changed
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime ) 
+    return;
+  lastVideoTime = video.currentTime;
+  const result = landmarker.detectForVideo(video, now); //real tracking
+  handleHands(result, now); //reading Handmarker result
+  drawPreview(result); //draw the preview
+
+}
+
+  //handtracker
+  //report position, result.landmarks[0] = 21 points /every points has xy same as setCursorFromNormalized
+  //0 = wrist, 4 = thumb tip, 8 = index tip, 12 = middle tip, 16 = ring tip, 20 = pinky tip 
+
+
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); //distance between two points
+
+  function handleHands(result, now) {
+      // No hand → if it disappears while pinching for 300ms, drop the ornament
+    if (!result.landmarks.length) {
+      if (pinching && now - lastHandSeen > 300) {
+        pinching = false;
+        grabEnd();
+      }
+      prevPalm = null;
+      return;  // ← stop here, nothing else to do without a hand
+    }
+
+      //Hand found
+      lastHandSeen = now;
+
+      const lm = result.landmarks[0];
+      const wrist = lm[0], thumb = lm[4], index = lm[8], palm = lm[9];
+      const handSize = dist(wrist, palm); //hand size = distance between wrist and palm
+
+      //pinching = distance between thumb and index < 0.4  ÷  hand size 
+      //0.35, 0.55 = offset, prevent the pinching state from switching too frequently
+      const pinchRatio = dist(thumb, index) / handSize;
+      if (!pinching && pinchRatio < 0.35) {
+        pinching = true;
+        if (!grabbed) grabStart();
+      } else if (pinching && pinchRatio > 0.55) {
+        pinching = false;
+        grabEnd();
+      }
+
+      // Cursor position = thumb tip + index tip ÷ 2; 1 - x = mirror, 
+      // scale up 1.4 times ,so hand can reach the edge of the screen
+      const amp = (v) => THREE.MathUtils.clamp((v - 0.5) * 1.4 + 0.5, 0, 1);
+      setCursorFromNormalized(amp( 1 - (thumb.x + index.x) / 2 ), 
+      amp((thumb.y + index.y) / 2)); 
+
+      updatePalm(lm, wrist, palm, now);
+  }
+  
+  
+
+  //turn the tree by spread fingers and wave
+
+  function updatePalm(lm, wrist, palm, now) {
+    //are four fingers spread? tips are farther than second joint = strength
+    const extended = [[8,6], [12,10], [16, 14], [20, 18]].filter(([tip, pip]) => 
+      dist (lm[tip], wrist) > dist(lm[pip], wrist) * 1.1).length;
+    const openPalm = extended >= 4 && !pinching; 
+
+    //palm speed = moving dist / time (moving how many screen units every second)
+    const p = { x: 1 - palm.x, y: palm.y, t:now };
+    if (prevPalm) {
+      const sec = Math.max((now - prevPalm.t) / 1000, 0.001);
+      palmVel.x = THREE.MathUtils.lerp(palmVel.x, (p.x - prevPalm.x) / sec, 0.5); 
+      palmVel.y = THREE.MathUtils.lerp(palmVel.y, (p.y - prevPalm.y) / sec, 0.5); //y speed for explosion
+    }
+    prevPalm = p;
+
+    //if the palm is open and moving fast enough, shake the tree
+    if (openPalm &&!grabbed && Math.abs(palmVel.x) > 0.2) {
+      rotVel = THREE.MathUtils.lerp(rotVel, palmVel.x * 4, 0.3);
+    }
+  }
+
+  //left bottom corner: show the hand preview
+
+  function drawPreview(result) {
+    pctx.save();
+    pctx.scale(-1, 1); //mirror
+    pctx.drawImage(video, -preview.width, 0, preview.width, preview.height);
+    pctx.restore();
+    pctx.fillStyle = pinching ? "#ffc533" : "#7fffd4";
+    
+    //when pinching become  golden
+    for (const hand of result.landmarks) for (const pt of hand) {
+      pctx.beginPath();
+      pctx.arc((1 - pt.x) * preview.width, pt.y * preview.height, 2.5, 0, Math.PI *2);
+      pctx.fill();
+    } 
+  }
+  
+
 
 //------------animation ------------------
 const timer = new THREE.Timer(); //timer
@@ -550,8 +711,8 @@ function animate(timestamp) {
   topStar.rotation.y += dt * 1.2;
   rings.rotation.y -= dt *0.1;
 
-  //snow
 
+  //snow
   
   for (let i =0 ; i < SNOW ; i++){
     snowPos[ i * 3 + 1] -= snowSpeed[i] * dt; //drop
@@ -561,6 +722,10 @@ function animate(timestamp) {
   }
 
   snowGeo.attributes.position.needsUpdate =true;
+
+  // Hand tracking (only CALL it here — the functions live outside)
+  updateHands(performance.now());
+
 
   //Cursor : every grid close 35% and smooth
   cursor.lerp(cursorTarget, 0.35); // lerp like ease out
@@ -599,10 +764,6 @@ function animate(timestamp) {
   composer.render();
 }
 
-animate();
-
-
-
 
 
 //responsive
@@ -614,3 +775,8 @@ addEventListener("resize", () => {
   composer.setSize(innerWidth, innerHeight); //cava change size too
   layoutTray(); 
 });
+
+
+//------------ Start (always last) ------------------
+initHands();
+animate();

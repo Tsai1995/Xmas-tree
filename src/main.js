@@ -602,39 +602,6 @@ function animate(timestamp) {
 animate();
 
 
-//Hand Tracker
-
-const statusEl = documeny.getElementById ("status");
-const video = document.getElementById("video");
-const preview = document.getElementById("preview");
-const pctx = preview.getContext("2d");
-
-let landmarker = null; //Before loading the model, landmarker is null
-let lastVideoTime = -1; //Check if the last video time
-
-async function initHands() {
-  try { 
-    // 1. lOADING WASM engine
-    const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
-    // 2. loading the hand model
-    landmaker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions : {
-        modelAssetPathe: "/mediapipe/hand_landmaker.task",
-        delegate: "GPU" //faster
-      },
-      runningMode: "VIDEO", //check it's a video not image
-      numHands: 1, //only one hand
-    });
-    // 3. start the camera 
-    video.srcObject = await navigator.mediaDevices.gerUserMedia({
-      video:{
-        width: 640,
-        height: 480
-      }
-    });
-  }
-}
-  
 
 
 

@@ -14,6 +14,34 @@
   <canvas id="preview" width="200" height="150"></canvas>
   <video id="video" playsinline muted></video>
 
+  <div id="toolbar">
+    <div id="tools">
+      <button id="btn-upload">Upload photo</button>
+      <button id="btn-snap">Take photo</button>
+      <button id="btn-burst">Burst</button>
+      <button id="btn-reset">Reset</button>
+      <button id="btn-save">Save image</button>
+      <button id="btn-music">Music: off</button>
+    </div>
+    <button id="btn-menu" aria-expanded="false">Menu</button>
+  </div>
+
+  <input type="file" id="file-input" accept="image/*" hidden>
+  <div id="countdown"></div>
+  <div id="flash"></div>
+
+  //guide
+  <div id="start">
+    <h1>Decorate the tree with your hands</h1>
+    <ul class="gestures">
+      <li><span>👌</span>Pinch<small>grab &amp; place</small></li>
+      <li><span>🖐️</span>Wave<small>spin the tree</small></li>
+      <li><span>✌️</span>Hold V<small>take a photo</small></li>
+      <li><span>🖐️⬆️</span>Raise fast<small>burst</small></li>
+    </ul>
+    <p class="cta">Click to start</p>
+  </div>
+
   <script type="module" src="/src/main.js"></script>
 </body>
 

@@ -6,6 +6,8 @@ body {
   overflow: hidden;
 }
 
+
+/* hand tracker */
 #status {
   position: fixed;
   left: 20px;
@@ -28,3 +30,159 @@ body {
 video {
   display: none;
 }
+
+/* toolbar */
+
+#toolbar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  z-index: 10;
+
+}
+
+/* when it close */
+#tools {
+  display: flex;
+  gap: 8px;
+  opacity: 0;                      
+  transform: translateY(10px);     
+  pointer-events: none;            
+  transition: opacity .25s, transform .25s;
+}
+
+/* when it open */
+#toolbar.open #tools {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+#toolbar button {
+  font: 13px sans-serif; 
+  color: #eef4ff; 
+  cursor: pointer;
+  background: rgba(255,255,255,.08); 
+  border: 1px solid rgba(255,255,255,.25);
+  border-radius: 999px; 
+  padding: 6px 14px;
+}
+
+#toolbar button:hover { 
+  background: rgba(255,255,255,.18); 
+}
+
+#btn-menu { 
+  padding: 8px 22px; 
+}
+
+#toolbar button {
+  font: 13px sans-serif; 
+  color: #eef4ff; 
+  cursor: pointer;
+  background: rgba(255,255,255,.08); 
+  border: 1px solid rgba(255,255,255,.25);
+  border-radius: 999px; 
+  padding: 6px 14px;
+}
+
+#toolbar button:hover { 
+  background: rgba(255,255,255,.18); 
+}
+
+#btn-menu { 
+  padding: 8px 22px; 
+}
+
+#countdown {
+  position: fixed; 
+  inset: 0;              
+  display: grid; 
+  place-items: center;     
+  font: 200 160px sans-serif; 
+  color: #fff;
+  pointer-events: none;                   
+  z-index: 20;                            
+}
+
+#flash {
+  position: fixed; 
+  inset: 0;
+  background: #fff; 
+  opacity: 0;
+  pointer-events: none; 
+  z-index: 30;
+}
+
+
+#toolbar button { 
+  transition: transform .15s, background .15s, border-color .15s; 
+}
+
+#toolbar button.hand-hover {
+  background: rgba(255, 197, 51, .35);
+  border-color: #ffc533;
+  transform: scale(1.1);          
+}
+
+
+/* Guide */
+#start {
+  position: fixed; 
+  inset: 0; 
+  z-index: 40; 
+  cursor: pointer;
+  display: flex; 
+  flex-direction: column; 
+  align-items: center; 
+  justify-content: center;
+  gap: 48px;                                   
+  background: rgba(4, 6, 12, .88);
+  color: #eef4ff; 
+  font-family: sans-serif; 
+  text-align: center;
+}
+#start h1 { 
+  margin: 0; 
+  font-weight: 300; 
+  letter-spacing: .08em;
+  font-size: clamp(24px, 3.5vw, 44px); 
+}       
+
+#start .gestures { 
+  list-style: none; 
+  margin: 0; 
+  padding: 0;
+  display: flex; 
+  gap: clamp(24px, 5vw, 72px); 
+}
+
+#start .gestures li { 
+  display: flex; 
+  flex-direction: column; 
+  align-items: center; 
+  gap: 6px; 
+  font-size: 18px; 
+}
+
+#start .gestures span { 
+  font-size: clamp(40px, 5vw, 64px); 
+}   
+#start .gestures small { 
+  font-size: 13px; 
+  opacity: .6; 
+}
+
+#start .cta { 
+  margin: 0; 
+  font-size: 16px; 
+  letter-spacing: .3em; 
+  text-transform: uppercase;
+  animation: pulse 1.6s ease-in-out infinite; 
+}  
+@keyframes pulse { 50% { opacity: .35; } }

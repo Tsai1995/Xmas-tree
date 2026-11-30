@@ -150,6 +150,53 @@ const treeGeo = new THREE.BufferGeometry(); //empty shape
 treeGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3)); // every 3 numbers is a dot
 treeGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
+//Erupt
+const home = positions.slice();
+const vel = new Float32Array(COUNT * 3); //every dots's speed
+let burstT = -1; // Time
+let lastBurst = 0;
+
+function triggerBurst() {
+  const now = performance.now();
+  if (burstT >= 0 || now - lastBurst < 2500) return; //ING or calm time zone 2.5 sec 
+  lastBurst = now;
+  burstT = 0;
+  playSfx("burst", 0.7);
+
+  for (let i = 0; i < COUNT; i++) {
+    const x = home[i * 3], z = home[i * 3 + 2];
+    const len = Math.hypot(x, z) || 1; //how far from tree ; || 1 prevent 0
+    const out = 1 + Math.random() * 3;
+    vel[i * 3] = (x / len) * out + (Math.random() - 0.5) * 2;
+    vel[i * 3 + 1] = 7 + Math.random() * 11;
+    vel[i * 3 + 2] = (z / len) * out + (Math.random() - 0.5) * 2;
+  }
+}
+
+function updateBurst(dt) {
+  if (burstT < 0) return;
+  burstT += dt;
+  if (burstT < 1.8) {
+    for (let i = 0; i < COUNT; i++) {
+      vel[i * 3 + 1] -= 9 * dt; //gravity
+      for (let k = 0; k < 3; k++) {
+        vel[i * 3 + k] *= 0.985; //air
+        positions[i * 3 + k] += vel[i * 3 + k] * dt;
+      }
+    }
+  } else { //return
+    const f = 1 - Math.pow(0.05, dt);
+    for (let i = 0; i < COUNT * 3 ; i++)
+      positions[i] += (home[i] - positions[i]) * f;
+    if (burstT > 5) {
+      positions.set(home);
+      burstT = -1;
+    } //return after 5 sec
+  }
+  treeGeo.attributes.position.needsUpdate = true;
+
+}
+
 // glowing effect
 const treeMat = new THREE.PointsMaterial({
   size: 0.13,
@@ -318,6 +365,11 @@ const slots = ORNAMENT_TYPES.map((make, i) => ({
   make,
   home: new THREE.Vector3(8.5, 3 - i * 2, 0), // y=3, gap:2
 }));
+const photoSlot = {
+  home: new THREE.Vector3(),
+  isPhoto: true,
+  make: null
+};
 
 const ornaments = []; //Put every desoration here
 
@@ -325,14 +377,15 @@ const ornaments = []; //Put every desoration here
 function layoutTray() {
   const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z;
   const halfW = halfH * camera.aspect;
-  const n = slots.length;
+  const all = [...slots, photoSlot];
+  const n = all.length;
 
   const roomOnRight = halfW > TREE_R + 5;   // check the space on the right side of tree
-  slots.forEach((s, i) => {
+  all.forEach((s, i) => {
     if (roomOnRight) {
-      s.home.set(halfW - 1.5, 3 - i * 2, 0);                    //wide screen: right
+      s.home.set(halfW - 1.5, 3.5 - i * 1.8, 0);                    //wide screen: right
     } else {
-      s.home.set((i - (n - 1) / 2) * 1.6, -halfH + 1.2, 0);     // Small screen : center
+      s.home.set((i - (n - 1) / 2) * 1.6, - halfH + 2.2, 0);     // Small screen : center but make the room for toolbar
     }
   });
 }
@@ -372,6 +425,8 @@ function setCursorFromNormalized(nx, ny) {
   raycaster.ray.intersectPlane(zPlane, cursorTarget);
 
 }
+
+
 
 //custom cursor 
 const cursorSprite = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -413,8 +468,23 @@ let pinching = false; //check if the user is pinching
 let lastHandSeen = 0;
 let prevPalm = null; //check the palm position
 const palmVel = { x: 0, y: 0 }; //palm speed
+let peaceSince = 0;   // when the V sign started
+let hoverBtn = null; // check if finger point which button
 
-function grabStart() {
+function startGrab(m) {
+  if (m.userData.state === "placed") scene.attach(m);   // take off from tree
+  grabbed = m;
+  m.userData.state = "held";
+  playSfx("pick", 0.8);
+}
+
+
+function grabStart(source = "mouse") {
+  if (viewing) {
+    closeViewer();
+    return;
+  }
+
   let best = null, bestD = 1.4; //only grab the closest one
   for (const m of ornaments) {
     const s = m.userData.state;
@@ -424,37 +494,69 @@ function grabStart() {
     const d = Math.hypot(tmpPos.x - cursor.x, tmpPos.y - cursor.y);
     if (d < bestD) { best = m; bestD = d; }
   }
-  if (best) {
-    if (best.userData.state === "placed") scene.attach(best);   // take off from tree
-    grabbed = best;
-    grabbed.userData.state = "held";
+
+  if (!best) return;
+  if (best.userData.slot.isPhoto) {          // photo: wait to see if it's a tap or a drag
+    pending = { 
+      m: best, 
+      t: performance.now(), 
+      x: cursor.x, 
+      y: cursor.y, source 
+    };
+    return;
   }
+  startGrab(best);                           // other ornaments: grab right away
+
+
+  
 }
 
 function grabEnd() {
+
+    if (pending) {                             // released before it became a drag → it's a tap
+    const now = performance.now();
+    const m = pending.m;
+    const gap = pending.source === "hand" ? 1200 : 500;   // hand gets more time between taps
+    pending = null;
+    if (lastTap.obj === m && now - lastTap.t < gap) {   // second tap on the same photo
+      lastTap.obj = null;
+      openViewer(m);
+    } else {
+      lastTap = { obj: m, t: now };                     // first tap: remember it
+    }
+    return;
+  }
+
   if (!grabbed) return;
   const m = grabbed;
   grabbed = null;
   const hit = treeHitPoint(m.position);
   if (hit) {
     m.userData.state = "placed";
+    playSfx("place", 0.6);
+
     treeGroup.attach(m); //keep the place on the tree 
     m.userData.target = treeGroup.worldToLocal(hit);
     const trayHasOne = ornaments.some(
       (o) => o.userData.slot === m.userData.slot && o.userData.state === "tray"
     );
-    if (!trayHasOne) spawn(m.userData.slot)
+    if (!trayHasOne && !m.userData.slot.isPhoto) spawn(m.userData.slot)
   } else {
     m.userData.state = "returning";
   }
 }
 
-addEventListener("pointerdown", () => {
+addEventListener("pointerdown", (e) => {
+  if (e.target.closest("#toolbar, #start"))
+    return;
+  setMenu(false);
   pressed = true;
   grabStart();
 });
 
-addEventListener("pointerup", () => {
+addEventListener("pointerup", (e) => {
+  if (e.target.closest("#toolbar, #start"))
+    return;
   pressed = false;
   grabEnd();
 });
@@ -530,8 +632,29 @@ scene.add(new THREE.Points(snowGeo, new THREE.PointsMaterial({
   blending: THREE.AdditiveBlending,
 })));
 
+//MERRY CHRISTMAS
+function makeTitle(text) {
+  const c = document.createElement("canvas");
+  c.width = 2048; c.height = 256;                         // 8 : 1
+  const g = c.getContext("2d");
+  g.font = "300 150px 'Helvetica Neue', Arial, sans-serif";
+  g.letterSpacing = "40px";                               // letting
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#ffffff";
+  g.fillText(text, c.width / 2, c.height / 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex, color: 0xd8ecff, transparent: true, depthWrite: false,
+    fog: false,
+  });
+  return new THREE.Mesh(new THREE.PlaneGeometry(16, 2), mat);
+}
 
-
+const title = makeTitle("MERRY CHRISTMAS");
+title.position.set(0, 7, -6);   // position top behind tree
+scene.add(title);
 
 
 
@@ -609,6 +732,16 @@ function updateHands(now) { //
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); //distance between two points
 
+//find the hover x,y
+function updateHandHover(x, y) {
+  const el = document.elementFromPoint(x, y);
+  const btn = el ? el.closest("#toolbar button") : null;
+  if (btn === hoverBtn) return;
+  if (hoverBtn) hoverBtn.classList.remove("hand-hover");
+  hoverBtn = btn;
+  if (hoverBtn) hoverBtn.classList.add("hand-hover");
+}
+
 function handleHands(result, now) {
   // No hand → if it disappears while pinching for 300ms, drop the ornament
   if (!result.landmarks.length) {
@@ -617,6 +750,7 @@ function handleHands(result, now) {
       grabEnd();
     }
     prevPalm = null;
+    updateHandHover(-1, -1); //hand leave cancel hover
     return;  // ← stop here, nothing else to do without a hand
   }
 
@@ -627,27 +761,30 @@ function handleHands(result, now) {
   const wrist = lm[0], thumb = lm[4], index = lm[8], palm = lm[9];
   const handSize = dist(wrist, palm); //hand size = distance between wrist and palm
 
-  //pinching = distance between thumb and index < 0.4  ÷  hand size 
-  //0.35, 0.55 = offset, prevent the pinching state from switching too frequently
+  //pinching = (distance between thumb and index ÷ hand size) < 0.35
+  //0.35 to start, 0.55 to end = buffer zone, prevents flickering between pinch / release
   const pinchRatio = dist(thumb, index) / handSize;
   if (!pinching && pinchRatio < 0.35) {
     pinching = true;
-    if (!grabbed) grabStart();
-  } else if (pinching && pinchRatio > 0.55) {
+    if (hoverBtn) hoverBtn.click();
+    else if (!grabbed) grabStart("hand");
+  } else if (pinching && pinchRatio > 0.5) {
     pinching = false;
     grabEnd();
 
   }
 
-  // Cursor position = thumb tip + index tip ÷ 2; 1 - x = mirror, 
-  // scale up 1.4 times ,so hand can reach the edge of the screen
+  // Cursor position = thumb tip + index tip ÷ 2; 1 - x = mirror,
+  // scale up 1.4 times, so hand can reach the edge of the screen
   const amp = (v) => THREE.MathUtils.clamp((v - 0.5) * 1.4 + 0.5, 0, 1);
-  setCursorFromNormalized(amp(1 - (thumb.x + index.x) / 2),
-    amp((thumb.y + index.y) / 2));
+  const nx = amp(1 - (thumb.x + index.x) / 2);          // 0~1, left → right
+  const ny = amp((thumb.y + index.y) / 2);              // 0~1, top → bottom
+  setCursorFromNormalized(nx, ny);                      // 3D cursor
+  updateHandHover(nx * innerWidth, ny * innerHeight);   // button highlight (pixels)
 
   updatePalm(lm, wrist, palm, now);
+  checkPeace(lm, wrist, now);
 }
-
 
 
 //turn the tree by spread fingers and wave
@@ -667,6 +804,11 @@ function updatePalm(lm, wrist, palm, now) {
   }
   prevPalm = p;
 
+  //burst
+  if (openPalm && !grabbed && palmVel.y < -1.6 && Math.abs(palmVel.y) > Math.abs(palmVel.x) * 1.5) triggerBurst();
+
+
+
   //if the palm is open and moving fast enough, shake the tree
   if (openPalm && !grabbed && Math.abs(palmVel.x) > 0.6) {
     rotVel = THREE.MathUtils.lerp(rotVel, palmVel.x * 6, 0.1);
@@ -681,19 +823,19 @@ function drawPreview(result) {
   pctx.drawImage(video, -preview.width, 0, preview.width, preview.height);
   pctx.restore();
   const W = preview.width, H = preview.height;
-  const toX = (pt) => (1 - pt.x) * W;   // 0~1 換成 canvas 座標（同時鏡像）
+  const toX = (pt) => (1 - pt.x) * W;   // 0~1 chang to canvas position
   const toY = (pt) => pt.y * H;
 
   for (const hand of result.landmarks) {
     // 2. draw the stroke
-    pctx.strokeStyle = pinching ? "#ffc533" : "#7fffd4";   // 捏合時變金色
+    pctx.strokeStyle = pinching ? "#ffc533" : "#7fffd4";
     pctx.lineWidth = 2;
     pctx.beginPath();
 
     //const start = connection.start; const end = connection.end;
     for (const { start, end } of HandLandmarker.HAND_CONNECTIONS) {
-      pctx.moveTo(toX(hand[start]), toY(hand[start]));   // 筆移到起點
-      pctx.lineTo(toX(hand[end]), toY(hand[end]));       // 畫線到終點
+      pctx.moveTo(toX(hand[start]), toY(hand[start]));
+      pctx.lineTo(toX(hand[end]), toY(hand[end]));
     }
     pctx.stroke();   // line
 
@@ -717,6 +859,269 @@ function drawPreview(result) {
 
 
 
+//photo
+//source: image or video ; sw, sh, mirror for selfie
+
+function makePhotoTexture(source, sw, sh, mirror = false, ratio = null) {
+  //decide ratio
+  const r = THREE.MathUtils.clamp(ratio ?? sw / sh, 3 / 4, 16 / 9);
+  //Crop Image 
+  let cw = sw, ch = sh; //whole phot
+  if (sw / sh > r) cw = sh * r; //original photo is wider crop left right
+  else ch = sw / r; // original photo is taller crop top bottom
+  const sx = (sw - cw) / 2, sy = (sh - ch) / 2;
+
+  //fit canva
+  const W = r >= 1 ? 512 : Math.round(512 * r);
+  const H = r >= 1 ? Math.round(512 / r) : 512;
+  const c = document.createElement("canvas");
+  c.width = W;
+  c.height = H;
+  const g = c.getContext("2d");
+  if (mirror) {
+    g.translate(W, 0);
+    g.scale(-1, 1);
+  }
+  g.drawImage(source, sx, sy, cw, ch, 0, 0, W, H);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.aspect = r;
+  return tex;
+}
+
+//Photo Frame
+const frameMat = glowMat(0xffc533, 1.2);
+
+function makePhotoFrame(tex) {
+  const aspect = tex.userData.aspect || 1;
+  const L = 0.8
+  const w = aspect >= 1 ? L : L * aspect;
+  const h = aspect >= 1 ? L / aspect : L;
+  const border = 0.08
+
+  const group = new THREE.Group();
+  const frame = new THREE.Mesh(
+    new THREE.BoxGeometry(w + border * 2, h + border * 2, 0.06),
+    frameMat
+  );
+  const photoMat = new THREE.MeshBasicMaterial({
+    map: tex,
+    color: 0xaaaaaa //color darker 
+  });
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(w, h), photoMat);
+  front.position.z = 0.035; // before the frame
+  const back = front.clone(); // back has one photo too
+  back.position.z = -0.035;
+  back.rotation.y = Math.PI;
+  group.add(frame, front, back);
+  return group;
+}
+
+//add photo
+
+function addPhoto(tex) {
+  //check if there is the photo in the tray
+  for (const o of [...ornaments]) {
+    if (o.userData.slot === photoSlot && o.userData.state === "tray") {
+      scene.remove(o);
+      ornaments.splice(ornaments.indexOf(o), 1);
+    }
+  }
+  photoSlot.make = () => makePhotoFrame(tex);
+  spawn(photoSlot);
+}
+
+//blind Button , set Menu, upload photo
+function bindButton(id, fn) {
+  const b = document.getElementById(id);
+  b.addEventListener("click", () => {
+    fn();
+    b.blur();
+  });
+}
+const fileInput = document.getElementById("file-input");
+bindButton("btn-upload", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files[0];
+  if (!file) return; //user cancel
+  const img = new Image();
+  img.onload = () => {
+    addPhoto(makePhotoTexture(img, img.naturalWidth, img.naturalHeight));
+    URL.revokeObjectURL(img.src); // after using release memory
+  };
+  img.src = URL.createObjectURL(file); //temporary URL
+  fileInput.value = "";
+});
+
+//Menu
+const toolbar = document.getElementById("toolbar");
+const menuBtn = document.getElementById("btn-menu");
+
+function setMenu(open) {
+  toolbar.classList.toggle("open", open);          //true  .open false -take off
+  menuBtn.setAttribute("aria-expanded", open);     // accessibility
+  menuBtn.textContent = open ? "Close" : "Menu";
+}
+bindButton("btn-menu", () => setMenu(!toolbar.classList.contains("open")));   // toggle open / close
+
+
+
+//take photo
+const countdownEl = document.getElementById("countdown");
+const flashEl = document.getElementById("flash");
+let snapping = false;   // is the countdown running
+
+function takePhoto() {
+  if (snapping || video.readyState < 2) return;
+  snapping = true;
+  let n = 3;
+  countdownEl.textContent = n;
+  const id = setInterval(() => {                  // every 1000 ms
+    n--;
+    if (n > 0) { countdownEl.textContent = n; return; }
+    clearInterval(id);                            // stop count
+    countdownEl.textContent = "";
+    addPhoto(makePhotoTexture(video, video.videoWidth, video.videoHeight, true));   
+    flashEl.animate([{ opacity: 0.8 }, { opacity: 0 }], { duration: 400 });       
+    playSfx("snap", 0.6);
+    snapping = false;
+  }, 1000);
+}
+bindButton("btn-snap", takePhoto);
+
+// Photo viewer 
+const ONE = new THREE.Vector3(1, 1, 1);          // regular size
+const VIEW_SIZE = new THREE.Vector3(4, 4, 4);    // zoom in 4x
+const VIEW_POS = new THREE.Vector3(0, 1, 9);     // middle
+
+let viewing = null;                              // zoom in photo
+let viewTimer = 0;                               // how long
+let lastTap = { obj: null, t: 0 };               // which one and when
+let pending = null;
+
+// bg board
+const dim = new THREE.Mesh(
+  new THREE.PlaneGeometry(200, 200),
+  new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthWrite: false, fog: false })
+);
+dim.position.z = 8;     // fist one
+scene.add(dim);
+
+function openViewer(m) {
+  viewing = {
+    m,
+    parent: m.parent,
+    state: m.userData.state,
+  };
+  scene.attach(m);                         // not attached tree
+  m.rotation.y = Math.atan2(Math.sin(m.rotation.y), Math.cos(m.rotation.y));   // angle
+  m.userData.state = "viewing";
+  viewTimer = 0;
+}
+
+function closeViewer() {
+  if (!viewing) return;
+  const { m, parent, state } = viewing;    // get 3 number
+  parent.attach(m);                        // put back
+  m.userData.state = state === "placed" ? "placed" : "returning";
+  viewing = null;
+}
+
+//checkPeace
+
+function checkPeace(lm, wrist, now) {
+  const up = (tip, pip) => dist(lm[tip], wrist) > dist(lm[pip], wrist) * 1.1;   // check finger straight
+  const peace = up(8, 6) && up(12, 10) && !up(16, 14) && !up(20, 18);
+
+  if (!peace || pinching || grabbed) { peaceSince = 0; return; }   // no V → restat
+  if (peaceSince === 0) peaceSince = now;                          //  V → start
+  else if (now - peaceSince > 1000) {                              // over 1 sec
+    takePhoto();
+    peaceSince = Infinity;   // one by one
+  }
+}
+
+//clear decoration
+const ZERO = new THREE.Vector3(0, 0, 0);
+function resetTree() {
+  if (grabbed) { grabbed.userData.state = "returning"; grabbed = null; }   // go back tray
+  for (const m of ornaments) {
+    if (m.userData.state === "placed") m.userData.state = "leaving";      // items on the tray mark leave
+  }
+}
+bindButton("btn-reset", resetTree);
+
+
+//Save image 
+function saveImage() {
+  cursorSprite.visible = false;
+  composer.render();
+  const url = renderer.domElement.toDataURL("image/png");
+  cursorSprite.visible = true;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `merry-christmas-${Date.now()}.png`;
+  a.click();
+}
+bindButton("btn-save", saveImage);
+
+
+// music
+const music = new Audio("/audio/bg.mp3");
+const sfx = {
+  pick:  new Audio("/audio/bo.mov"),
+  place: new Audio("/audio/ding.mp3"),
+  burst: new Audio("/audio/magic-spell.mp3"),
+  snap:  new Audio("/audio/camera.mp3"),
+};
+music.loop = true;
+music.volume = 0;
+let musicTarget = 0;
+
+function setMusic(on) {
+  musicTarget = on ? 0.5 : 0;
+  if (on) music.play();
+  document.getElementById("btn-music").textContent = on ? "Music: on" : "Music: off";
+}
+
+bindButton("btn-music", () =>
+  setMusic(musicTarget === 0));
+
+
+const startEl = document.getElementById("start");
+startEl.addEventListener("click", () => {
+  setMusic(true);
+  startEl.style.pointerEvents = "none";
+  startEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 500 })
+    .onfinish = () => startEl.remove();
+});
+
+function playSfx(name, volume = 0.5) {
+  const s = sfx[name].cloneNode();   
+  s.volume = volume;
+  s.play().catch(() => {});          
+}
+
+//hot key
+bindButton("btn-burst", triggerBurst);
+
+addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); triggerBurst(); }   // preventDefault
+  if (e.key === "r" || e.key === "R") resetTree();
+  if (e.key === "s" || e.key === "S") saveImage();
+  if (e.key === "p" || e.key === "P") takePhoto();
+  if (e.key === "m" || e.key === "M") setMusic(musicTarget === 0);
+  if (e.key === "Escape") setMenu(false);         // Esc close
+  if (e.key === "f" || e.key === "F") {
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  }
+  if (e.key === "h" || e.key === "H") {          // Hide/ show
+    ["toolbar", "status", "preview"].forEach((id) => document.getElementById(id).classList.toggle("hidden"));
+  }
+});
+
+
 //------------animation ------------------
 const timer = new THREE.Timer(); //timer
 
@@ -738,6 +1143,8 @@ function animate(timestamp) {
   spiral.rotation.y += dt * 0.6;
   topStar.rotation.y += dt * 1.2;
   rings.rotation.y -= dt * 0.1;
+  updateBurst(dt);
+  bloom.strength = 0.9 + (burstT >= 0 ? 1.4 * Math.exp(-burstT * 1.5) : 0);
 
 
   //snow
@@ -758,13 +1165,33 @@ function animate(timestamp) {
   //Cursor : every grid close 35% and smooth
   cursor.lerp(cursorTarget, 0.35); // lerp like ease out
   cursorSprite.position.copy(cursor);
-  cursorSprite.material.color.set(pressed ? 0xffc533 : 0xffffff); //pressed - Golden
-  cursorSprite.scale.setScalar(pressed ? 0.6 : 0.9); //pressed - smaller
+
+
+  // held long enough, or moved far enough → it's a drag, grab it for real
+  if (pending) {
+    const isHand = pending.source === "hand";
+    const held = performance.now() - pending.t > (isHand ? 500 : 250);   // hand: 0.5 s, mouse: 0.25 s
+    const moved = Math.hypot(cursor.x - pending.x, cursor.y - pending.y) > (isHand ? 1.0 : 0.4);
+    if (held || moved) { startGrab(pending.m); pending = null; }
+  }
+
+  const active = pressed || pinching;   // clicking OR pinching
+  cursorSprite.material.color.set(active ? 0xffc533 : 0xffffff); //pressed - Golden
+  cursorSprite.scale.setScalar(active ? 0.6 : 0.9); //pressed - smaller
 
   //Decoration
   for (const m of [...ornaments]) { // copy the list, prevent the loop deleting it
     const u = m.userData;
-    m.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
+    // three size: zoom in photo → 4 x, leave → 0, onthers → regular
+    const targetScale = u.state === "viewing" ? VIEW_SIZE : u.state === "leaving" ? ZERO : ONE;
+    m.scale.lerp(targetScale, 0.12);
+    if (u.state === "leaving") {
+      if (m.scale.x < 0.02) {                                
+        m.parent.remove(m);                                    
+        ornaments.splice(ornaments.indexOf(m), 1);
+      }
+      continue;                                                
+    }
 
     if (u.state === "tray") {
       m.position.set(u.slot.home.x, u.slot.home.y + Math.sin(t * 2 + u.seed) * 0.12, 0); // Floating up and down
@@ -787,9 +1214,21 @@ function animate(timestamp) {
       }
     } else if (u.state === "placed") {
       m.position.lerp(u.target, 0.15);
+    } else if (u.state === "viewing") {  //photo view
+      m.position.lerp(VIEW_POS, 0.12);                   // fly to center
+      m.rotation.y += (0 - m.rotation.y) * 0.12;         // face audience
     }
   }
 
+  dim.material.opacity += ((viewing ? 0.7 : 0) - dim.material.opacity) * 0.1;
+  if (viewing) {
+    viewTimer += dt;
+    if (viewTimer > 8) closeViewer();
+  }
+
+  music.volume += (musicTarget - music.volume) * 0.03;                          
+  if (musicTarget === 0 && music.volume < 0.01 && !music.paused) 
+    music.pause(); 
 
   composer.render();
 }
@@ -804,6 +1243,7 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight); //cava change size too
   layoutTray();
+  title.scale.setScalar(Math.min(1, camera.aspect / 1.6));
 });
 
 

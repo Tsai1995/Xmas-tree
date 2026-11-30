@@ -1115,8 +1115,8 @@ bindButton("btn-save", saveImage);
 // music
 const music = new Audio(BASE + "audio/bg.mp3");
 const sfx = {
-  pick:  new Audio(BASE + "audio/bo.mp3"),
-  place: new Audio(BASE + "audio/ding.mov"),
+  pick:  new Audio(BASE + "audio/bo.mov"),
+  place: new Audio(BASE + "audio/ding.mp3"),
   burst: new Audio(BASE + "audio/magic-spell.mp3"),
   snap:  new Audio(BASE + "audio/camera.mp3"),
 };

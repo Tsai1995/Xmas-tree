@@ -1,0 +1,37 @@
+name: Deploy to GitHub Pages
+
+# Run every time you push to main (or press the button on GitHub)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5          # download your code
+      - uses: actions/setup-node@v5        # install Node
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci                        # install packages from package-lock.json
+      - run: npm run build                 # make the dist folder
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ./dist                     # upload dist as the website
+      - id: deployment
+        uses: actions/deploy-pages@v4      # publish

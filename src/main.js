@@ -10,6 +10,9 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 
 console.log("Three.js version:", THREE.REVISION);
 
+// "/" when running locally, "/Xmas-tree/" on GitHub Pages
+const BASE = import.meta.env.BASE_URL;
+
 //scene
 const scene = new THREE.Scene();
 
@@ -696,10 +699,10 @@ async function initHands() {
   try {
 
     // 1. lOADING WASM engine
-    const vision = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+    const vision = await FilesetResolver.forVisionTasks(BASE + "mediapipe/wasm");
 
     // 2. Load the hand model: fetch it ourselves, then hand the bytes to MediaPipe
-    const res = await fetch("/models/hand_landmarker.task");
+    const res = await fetch(BASE + "models/hand_landmarker.task");
     const modelBytes = new Uint8Array(await res.arrayBuffer());
 
     landmarker = await HandLandmarker.createFromOptions(vision, {
@@ -1110,12 +1113,12 @@ bindButton("btn-save", saveImage);
 
 
 // music
-const music = new Audio("/audio/bg.mp3");
+const music = new Audio(BASE + "audio/bg.mp3");
 const sfx = {
-  pick:  new Audio("/audio/bo.mov"),
-  place: new Audio("/audio/ding.mp3"),
-  burst: new Audio("/audio/magic-spell.mp3"),
-  snap:  new Audio("/audio/camera.mp3"),
+  pick:  new Audio(BASE + "audio/bo.mp3"),
+  place: new Audio(BASE + "audio/ding.mp3"),
+  burst: new Audio(BASE + "audio/magic-spell.mp3"),
+  snap:  new Audio(BASE + "audio/camera.mp3"),
 };
 music.loop = true;
 music.volume = 0;

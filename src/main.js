@@ -470,6 +470,8 @@ let prevPalm = null; //check the palm position
 const palmVel = { x: 0, y: 0 }; //palm speed
 let peaceSince = 0;   // when the V sign started
 let hoverBtn = null; // check if finger point which button
+let triPinching = false;   // is the hand doing a three-finger pinch 
+let pinchSince = 0;        // when the normal pinch started (for the 150 ms wait)
 
 function startGrab(m) {
   if (m.userData.state === "placed") scene.attach(m);   // take off from tree
@@ -485,7 +487,7 @@ function grabStart(source = "mouse") {
     return;
   }
 
-  let best = null, bestD = 1.4; //only grab the closest one
+  let best = null, bestD = source === "hand" ? 1.9 : 1.4;   // hand gets a bigger grab range
   for (const m of ornaments) {
     const s = m.userData.state;
     if (s !== "tray" && s !== "returning" && s !== "placed") continue;   // new placed
@@ -545,6 +547,21 @@ function grabEnd() {
     m.userData.state = "returning";
   }
 }
+
+// Find the ornament closest to the cursor (same rules as grabStart)
+function findNearest() {
+  let best = null, bestD = 1.4;
+  for (const m of ornaments) {
+    const s = m.userData.state;
+    if (s !== "tray" && s !== "returning" && s !== "placed") continue;
+    m.getWorldPosition(tmpPos);
+    if (s === "placed" && tmpPos.z < 0) continue;   // behind the tree
+    const d = Math.hypot(tmpPos.x - cursor.x, tmpPos.y - cursor.y);
+    if (d < bestD) { best = m; bestD = d; }
+  }
+  return best;
+}
+
 
 addEventListener("pointerdown", (e) => {
   if (e.target.closest("#toolbar, #start"))
@@ -750,6 +767,8 @@ function handleHands(result, now) {
       grabEnd();
     }
     prevPalm = null;
+    triPinching = false;
+    pinchSince = 0;
     updateHandHover(-1, -1); //hand leave cancel hover
     return;  // ← stop here, nothing else to do without a hand
   }
@@ -763,20 +782,43 @@ function handleHands(result, now) {
 
   //pinching = (distance between thumb and index ÷ hand size) < 0.35
   //0.35 to start, 0.55 to end = buffer zone, prevents flickering between pinch / release
-  const pinchRatio = dist(thumb, index) / handSize;
-  if (!pinching && pinchRatio < 0.35) {
-    pinching = true;
-    if (hoverBtn) hoverBtn.click();
-    else if (!grabbed) grabStart("hand");
-  } else if (pinching && pinchRatio > 0.5) {
+    const pinchRatio = dist(thumb, index) / handSize;
+  const thumbMiddle = dist(thumb, lm[12]) / handSize;     // thumb to middle tip
+  const twoOn = pinchRatio < 0.4 && thumbMiddle > 0.45;    // 👌 middle finger stays away
+  const triOn = pinchRatio < 0.4 && thumbMiddle < 0.4;     // 🤌 all three tips together
+
+  //  Normal pinch: hold 150 ms first, so a threepinch is not mistaken for it
+  if (!pinching && !triPinching && twoOn) {
+    if (pinchSince === 0) pinchSince = now;
+    else if (now - pinchSince > 80) {
+      pinching = true;
+      pinchSince = 0;
+      if (hoverBtn) hoverBtn.click();
+      else if (!grabbed) grabStart("hand");
+    }
+  } else if (!twoOn) {
+    pinchSince = 0;
+  }
+  if (pinching && pinchRatio > 0.5) {
     pinching = false;
     grabEnd();
+  }
 
+  //  Three-finger pinch on a photo = zoom; do it again = close
+  if (!triPinching && triOn && !pinching && !grabbed) {
+    triPinching = true;
+    if (viewing) closeViewer();
+    else {
+      const m = findNearest();
+      if (m && m.userData.slot.isPhoto) openViewer(m);
+    }
+  } else if (triPinching && (pinchRatio > 0.6 || thumbMiddle > 0.6)) {
+    triPinching = false;                                    // fingers apart, ready again
   }
 
   // Cursor position = thumb tip + index tip ÷ 2; 1 - x = mirror,
   // scale up 1.4 times, so hand can reach the edge of the screen
-  const amp = (v) => THREE.MathUtils.clamp((v - 0.5) * 1.4 + 0.5, 0, 1);
+  const amp = (v) => THREE.MathUtils.clamp((v - 0.5) * 1.8 + 0.5, 0, 1);
   const nx = amp(1 - (thumb.x + index.x) / 2);          // 0~1, left → right
   const ny = amp((thumb.y + index.y) / 2);              // 0~1, top → bottom
   setCursorFromNormalized(nx, ny);                      // 3D cursor
@@ -1175,7 +1217,7 @@ function animate(timestamp) {
     if (held || moved) { startGrab(pending.m); pending = null; }
   }
 
-  const active = pressed || pinching;   // clicking OR pinching
+  const active = pressed || pinching || triPinching;   // clicking OR pinching
   cursorSprite.material.color.set(active ? 0xffc533 : 0xffffff); //pressed - Golden
   cursorSprite.scale.setScalar(active ? 0.6 : 0.9); //pressed - smaller
 
